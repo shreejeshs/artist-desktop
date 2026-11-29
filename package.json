@@ -1,0 +1,9 @@
+{
+  "name": "artist-studio",
+  "version": "1.0.0",
+  "description": "Artist Studio – magnet and badge print editor with local AI helper",
+  "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "dependencies": { "jspdf": "^2.5.1" },
+  "devDependencies": { "electron": "^31.0.0" }
+}

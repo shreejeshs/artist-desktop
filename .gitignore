@@ -1,0 +1,16 @@
+# Local secrets and configuration
+.env
+.env.*
+!.env.example
+ai/config.json
+
+# Installed dependencies and downloaded models
+node_modules/
+ai/venv/
+ai/models/
+
+# Generated debug output and packaged application
+ai/debug/
+Artist Studio.app/
+.DS_Store
+
