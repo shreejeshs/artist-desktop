@@ -33,8 +33,15 @@ source for intended behavior, then verify the affected implementation directly.
   guest job complete before every required file is validated and decoded.
 - Surface failures and give users a clear retry/recovery path. Do not silently
   mark mismatched or unreadable files complete.
-- Update directly related docs and changelog only where warranted. Never add
-  secrets, user photos, generated environments, or debug data.
+- Update `CHANGELOG.md` for every completed work item, including documentation,
+  tests, configuration, and agent/skill changes. Add a concise entry describing
+  what changed; do not omit the changelog update as out of scope.
+- Put new entries under `Unreleased` unless the user explicitly supplies a
+  release version or asks for a versioned release. Never infer or increment a
+  version from `package.json`, prior headings, build metadata, or the date. If a
+  versioned release is requested but no version is given, ask the user first.
+- Update other directly related documentation. Never add secrets, user photos,
+  generated environments, or debug data.
 
 ## Validation and handoff
 

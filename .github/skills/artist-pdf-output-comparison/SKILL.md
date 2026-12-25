@@ -57,6 +57,39 @@ photos or documents.
 - Keep all measurements reproducible and label approximate conversions and
   rounding. Do not infer printer DPI from embedded-image PPI.
 
+## Checking source-image filters and enhancements
+
+Use this when deciding whether a PDF photo was visually enhanced relative to
+its original Dropbox or project image.
+
+1. Locate the exact original source file, preferably from the project JSON's
+   photo paths or the corresponding Dropbox guest folder. Record its filename,
+   byte size, decoded dimensions, and ICC profile. Do not use a tray thumbnail,
+   screen preview, or screenshot as the source reference.
+2. Match the source to the PDF image XObject, then compare decoded RGB pixels.
+   Before calculating differences, convert the original through its embedded
+   profile into the PDF image's declared ICC profile (for example, Display P3
+   to sRGB). Report measured differences and means as evidence, not as proof of
+   a particular named filter.
+3. Account for EXIF orientation, crop, zoom, masking, and downscaling. Compare
+   corresponding visible regions at a common scale. If the exact crop cannot
+   be aligned, state that the filter comparison is inconclusive for that
+   image rather than treating crop-content differences as color edits.
+4. Inspect both the PDF and the application's per-photo project settings. PDF
+   `/Filter` values such as `DCTDecode` and `FlateDecode` describe compression,
+   not aesthetic effects. Clipping paths and soft masks define visible shape;
+   they do not by themselves prove color enhancement. Check for explicit PDF
+   graphics-state effects, then inspect relevant app settings such as `look`,
+   `enh`, and `br` and the export code that applies them.
+5. Distinguish an effect explicitly applied while the PDF is displayed from an
+   edit baked into its embedded raster. A PDF cannot reveal an upstream filter
+   unless the original is available for comparison. PNG encoding is lossless
+   relative to its input pixels, but does not prove those pixels were unedited.
+6. State conclusions separately for each image: no enhancement detected,
+   enhancement supported by source/settings evidence, or inconclusive. Do not
+   claim an image will print better based on a filter name or screen appearance
+   alone.
+
 ## Example measurement
 
 In one Artist Studio comparison, the outer square frame path measured

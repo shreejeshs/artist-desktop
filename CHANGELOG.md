@@ -1,9 +1,9 @@
 # Changelog
 
-Notable application changes are recorded here. Unreleased entries describe the
-current working version and do not imply that a release has been published.
+Notable application changes are recorded here. Versioned entries document
+published releases; unreleased entries describe changes not yet shipped.
 
-## Unreleased — 2026-12-18
+## Software Release 1.0.0 — 2026-12-25
 
 ### Changed
 - Fixed blank lower areas in square-slot previews for EXIF-rotated JPEGs by
@@ -38,3 +38,8 @@ current working version and do not imply that a release has been published.
   the legacy `api_key` in `ai/config.json`. Values from `.env` no longer overwrite
   environment variables supplied by the launching process.
 - Vision analysis returns without looking up credentials when it is not configured.
+- Added a developer-agent rule to record every completed work item in the
+  changelog and ask before assigning a release version that the user has not
+  supplied.
+- Added a reusable PDF/source-image comparison procedure for distinguishing
+  visual enhancements from ICC conversion, cropping, and image compression.
