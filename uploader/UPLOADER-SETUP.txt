@@ -1,0 +1,89 @@
+EVENT PHOTO UPLOAD PAGE  (QR code -> form -> your Dropbox)
+==========================================================
+
+What guests see
+  They scan your QR code and a simple page opens with: Name (required), Phone (optional),
+  Type of magnet - Round or Square (required) and a "Choose photos" button, then Upload.
+What you get
+  In your Dropbox, one folder per guest, named after them:
+      Apps / <your app name> / Ana Maria / Ana Maria_001.jpg, Ana Maria_002.jpg ...
+      plus _contact.txt in that folder with the name, phone, magnet type and time.
+  The Dropbox app on your Mac syncs these folders. Artist Studio can watch the
+  synced folder and automatically create a project for each finished guest upload.
+
+This page has to live on the internet so guests' phones can reach it. These steps use Cloudflare's
+free Workers service and a small Dropbox "app" that only has permission to write into its own folder.
+It takes about 15 minutes, once. (None of this has been tested against your accounts - if a step
+does not look like what is described, tell Claude exactly what you see.)
+
+PART 1 - Dropbox app
+  1. Go to https://www.dropbox.com/developers/apps and click "Create app".
+  2. Choose "Scoped access", then "App folder", give it a name (for example EventPhotoUploads), Create.
+  3. Open the "Permissions" tab, tick  files.content.write , click Submit.
+  4. Open the "Settings" tab. Note the "App key" and click "Show" next to "App secret".
+  5. On your Mac open Terminal, go to this uploader folder and run:
+         python3 get_dropbox_token.py
+     Paste the App key and secret, open the link it prints, click Allow, paste the code Dropbox shows.
+     It prints a REFRESH TOKEN. Keep it private - it is like a password for this app folder.
+
+PART 2 - Cloudflare Worker
+  1. Make a free account at https://dash.cloudflare.com
+  2. Workers & Pages -> Create -> "Hello World" Worker -> name it (for example event-photos) -> Deploy.
+  3. Click "Edit code". Delete everything, paste the current `uploader/worker.js`,
+     click Deploy. Redeploy after updating Artist Studio so upload verification
+     sidecars are created for new photos.
+  4. Go to the Worker's Settings -> Variables and Secrets and add:
+        DROPBOX_APP_KEY        (type: Secret)   the App key
+        DROPBOX_APP_SECRET     (type: Secret)   the App secret
+        DROPBOX_REFRESH_TOKEN  (type: Secret)   the refresh token from Part 1
+     Optional (type Text, except UPLOAD_KEY which should be a Secret):
+        UPLOAD_KEY     a secret word (letters/numbers). Strongly recommended - only QR codes that
+                       include it will work, so strangers cannot fill your Dropbox.
+        EVENT_TITLE    heading on the form, e.g.  Mike & Michelle's wedding photos
+        BASE_FOLDER    parent folder inside the app folder, e.g.  /Wedding
+        MAX_MB         largest photo allowed, default 60
+        PRIVACY_NOTE   replaces the small note under the form
+     Click Deploy again after saving.
+  5. Open your Worker address (https://event-photos.YOURNAME.workers.dev) on your phone, upload one photo,
+     and check that the folder appears in Dropbox.
+
+PART 3 - QR code
+  In Artist Studio open the "QR Code" tab, paste the Worker address, and if you set UPLOAD_KEY type the
+  same word into "Access key". Download the poster (PDF) or the QR image (PNG) and print it.
+  Test the printed code with your phone before the event.
+
+PART 4 - Projects that build themselves on your Mac
+  Artist Studio can watch the synced Dropbox folder. Once a guest folder is quiet,
+  the app opens a new window, chooses the round or square template, places photos
+  in order, and saves a project referencing the local files. PDF export is a
+  separate step you start from the project window. For uploads made by the current
+  Worker, the app verifies each file's size and SHA-256 against Dropbox-checked
+  upload metadata, decodes it, and shows a green verification check under the
+  photo before marking the job complete. The folder must contain every photo
+  listed in `_contact.txt`; the app does not guess completion after a timeout.
+  1. Make sure the Dropbox app on your Mac is syncing  Dropbox/Apps/<your app name>.
+  2. In Artist Studio open the "Uploads" menu at the top of the screen > "Choose uploads folder..." and pick
+     that folder (the one that contains the guest folders).
+  3. Leave Artist Studio running (closing its window does not quit it; quit with Cmd+Q).
+     "Uploads > Start Artist Studio at login" keeps it ready all the time.
+  Projects are saved in Documents/Artist Studio Projects (change it in the same menu).
+  Square guests get the 12-slot US Letter template, round guests the six-slot A4
+  badge template. iPhone HEIC/HEIF photos are decoded to PNG with macOS `sips`;
+  the source HEIC/HEIF files are not modified.
+  If several guests finish around the same time, each gets their own window and their own saved project.
+
+GOOD TO KNOW
+  - Names become folder and file names. Characters Dropbox does not allow ( / \ : * ? " < > | ) are removed.
+    Two guests with the same name share one folder; Dropbox renames duplicates automatically.
+  - For automatic processing, use JPG/JPEG, PNG, WEBP, GIF, BMP, HEIC, or HEIF.
+    Although the Worker may accept other image formats, the inbox scanner does
+    not currently discover TIFF, AVIF, or camera RAW files.
+  - Names and phone numbers are personal data. Tell guests why you collect them, and delete
+    the _contact.txt files when you no longer need them.
+  - Uploads use your Dropbox storage space. Cloudflare's free plan allows 100,000 requests a day.
+  - After the event, delete the Worker or remove the app's permission in Dropbox to stop uploads.
+
+NO-SETUP ALTERNATIVE
+  Dropbox's own "File request" link can be used as the QR link right away (QR Code tab -> paste it).
+  Guests then see Dropbox's own form (name, email, upload). It has no phone field and does not make
+  a folder per guest - that is what this page adds.

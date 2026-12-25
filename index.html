@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Artist Studio – Magnet &amp; Badge Print Editor</title>
 <script src="node_modules/jspdf/dist/jspdf.umd.min.js"></script>
+<script src="pdf-icc.js"></script>
+<script src="upload-integrity.js"></script>
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
 --bg:#f4f2ee;--panel:#fff;--ink:#1e1d1b;--mut:#6c6a65;--line:#dedbd4;--acc:#c2410c;--accink:#fff;--slot:#e8e5de}
@@ -33,6 +35,8 @@ label.r{display:grid;grid-template-columns:70px 1fr 34px;align-items:center;gap:
 input[type=range]{width:100%;accent-color:var(--acc)}
 #tray{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:190px;overflow-y:auto;padding:3px;border:1px solid var(--line);border-radius:8px}
 #tray img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;cursor:grab;border:1px solid var(--line)}
+.photo-card{min-width:0;align-content:start}.photo-check{font-size:10px;line-height:1.25;color:var(--mut);overflow-wrap:anywhere}.photo-check[data-state="verified"]{color:#16803c}.photo-check[data-state="failed"]{color:#b91c1c}
+#uploadFailure{display:flex;align-items:center;gap:8px;color:#b91c1c;font-size:12px}#uploadFailure button{flex:0 0 auto}
 .stage{min-width:0;overflow:hidden;padding:24px 0}
 .page{position:relative;background:#fff;margin:auto;width:100%;max-width:640px;box-shadow:0 2px 18px rgba(0,0,0,.18)}
 .frame{position:absolute;border:1px solid #cfcfcf;pointer-events:none}
@@ -43,7 +47,8 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .slot .plus{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);font-size:22px;pointer-events:none}
 .hint{text-align:center;margin:10px 0 0}
 .ghost{position:absolute;z-index:0;background-size:100% 100%;opacity:.45;pointer-events:none}
-.tabs{display:flex;gap:8px;padding:12px 16px 0;max-width:1100px;margin:auto}.tabs button{flex:0 0 auto}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 0;max-width:1100px;margin:auto}.tabs button{flex:0 0 auto}
+.quality-status{flex:1 1 260px;min-width:220px;margin-left:auto;text-align:right;white-space:pre-line;font-size:12px}
 [hidden]{display:none!important}
 textarea,input[type=text]{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;resize:vertical}
 .fl{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
@@ -55,6 +60,8 @@ textarea,input[type=text]{width:100%;font:inherit;color:var(--ink);background:va
 .mpop hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 .pgbar{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:12px}.pgbar button{flex:0 0 auto;min-width:36px}
 input[type=color]{width:44px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
+.lnk{border:0;background:none;color:var(--acc);padding:0 4px;margin-left:6px;font-size:11px;text-transform:none;letter-spacing:0;cursor:pointer;font-weight:600}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:60;background:var(--acc);color:var(--accink);padding:12px 18px;border-radius:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:80vw;transition:opacity .5s}.toast.out{opacity:0}
 .disc{position:absolute;border:1px solid #9aa;border-radius:50%;cursor:context-menu}
 .mpop .hd{color:var(--mut);font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:6px 10px 2px}
 .pgbar #pgs{max-width:65%;overflow-x:auto}
@@ -72,20 +79,24 @@ body{font-family:var(--font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
 <div id="ringpop" class="rpop" hidden><div class="mut">Ring colour (all rings)</div><div id="ringsw" class="row" style="gap:6px"></div><input type="color" id="gapc" value="#ffffff"></div>
 <nav class="tabs"><div class="menu" id="fmenu"><button id="fileb">File ▾</button><div id="filem" class="mpop" hidden>
   <button id="undo" disabled>Undo<small>⌘Z</small></button><button id="redo" disabled>Redo<small>⇧⌘Z</small></button><hr>
-  <button id="savep">Save project…</button><button id="openp">Open project…</button></div></div>
+  <button id="savep">Save project…</button><button id="openp">Open project…</button><button id="restore" hidden>Restore last session</button><hr>
+  <button id="upfolder" hidden>Choose uploads folder…</button><button id="upwatch" hidden>Watch for new uploads</button><button id="upcheck" hidden>Check for new uploads now</button><hr>
+  <button id="dpib">Print resolution info</button></div></div>
   <div class="menu" id="vmenu"><button id="viewb">View ▾</button><div id="viewm" class="mpop" hidden></div></div>
   <button id="tabM" class="pri">Magnets &amp; Badges</button><button id="tabR">Resume Builder</button>
   <button id="tabQ">QR Code</button>
+  <div id="qualityStatus" class="quality-status mut" role="status" aria-live="polite" hidden></div>
   <input id="pfile" type="file" accept=".json,application/json" hidden></nav>
 <div class="app" id="magApp">
 <aside>
-  <div><h1>Artist Studio</h1><div class="mut">Drop photos on a template, frame them, export a print-ready PDF.</div></div>
+  <div><h1 style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 1024 1024" width="34" height="34" aria-hidden="true"><defs><linearGradient id="agrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffa62b"/><stop offset=".55" stop-color="#ec3462"/><stop offset="1" stop-color="#8c28a0"/></linearGradient></defs><rect x="92" y="92" width="840" height="840" rx="190" fill="url(#agrad)"/><g stroke="#fff" stroke-linecap="round" fill="none"><path d="M512 248 288 796M512 248 736 796" stroke-width="122"/><path d="M380 626H644" stroke-width="100"/></g><g stroke="#1e2952" stroke-linecap="round"><path d="M322 722 288 796M702 722 736 796" stroke-width="122"/></g></svg>Artist Studio</h1><div class="mut">Drop photos on a template, frame them, export a print-ready PDF.</div></div>
   <div><h2>Template</h2><select id="tpl" style="width:100%"></select></div>
-    <div><h2>Photos</h2>
+    <div><h2>Photos<button id="clrtray" class="lnk" title="Remove all photos from this box. Photos already placed on pages stay.">Clear</button></h2>
     <div class="row"><button id="add" class="pri" style="width:100%">Add photos</button></div>
     <div id="tray" style="margin-top:8px"></div>
     <div class="mut" id="thint" style="margin-top:6px"></div>
-    <input id="file" type="file" accept="image/*" multiple hidden>
+    <div id="uploadFailure" role="alert" hidden><span id="uploadFailureText"></span><button id="uploadRetry">Retry</button></div>
+    <input id="file" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" multiple hidden>
   </div>
   <div><h2>Selected slot</h2>
     <label class="r">Zoom<input id="zoom" type="range" min="30" max="400" value="100"><span id="zv" class="mut">1×</span></label>
@@ -100,7 +111,8 @@ body{font-family:var(--font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
     <div class="mut" style="margin-top:6px">Drag inside the slot to move the photo. Scroll or use the slider to zoom. Zooming out leaves the area around the photo empty (hatched); click Extend to fill it. The dashed outline shows the photo’s full edge.</div>
   </div>
   <div><label class="row" style="gap:8px"><input type="checkbox" id="guides" checked style="flex:0">Print cut guides</label>
-    <button id="exp" class="pri" style="width:100%;margin-top:8px">Export print PDF (300 DPI)</button>
+    <button id="exp" class="pri" style="width:100%;margin-top:8px">Export full-resolution PDF</button>
+    <div class="mut" style="margin-top:6px">Embeds full-size photos as lossless PNG with an sRGB ICC profile; Display P3 colours are converted to sRGB. Look, enhancement, and brightness are applied at full resolution; crop and shape are applied. Printer profile and DPI remain driver settings.</div>
     <div id="msg" class="mut" style="margin-top:6px"></div></div>
 </aside>
 <main class="stage"><div id="page" class="page"></div>
@@ -135,15 +147,20 @@ body{font-family:var(--font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
 <main class="stage"><canvas id="qcv" class="rpage"></canvas><div class="mut hint" id="qinfo"></div></main>
 </div>
 <script>
+/* Artist Studio's single-page application:
+   - Magnets & badges: edit printable layouts, crop photos, enhance colour, and export lossless PNG-embedded PDFs with sRGB ICC color spaces.
+   - Resume Builder: import/edit resume text and export ATS-friendly, single-column PDF or ODT documents.
+   - QR Code: encode links locally and export printable PNG/PDF posters.
+   Rendering is done in the browser; no user photo or resume text is sent to the app server. */
 const IN=25.4;
 const grid=(xs,ys)=>{const a=[];for(const y of ys)for(const x of xs)a.push([x,y]);return a};
 const T={
- magnet:{name:'Square magnets · US Letter · 12 slots (61 / 54 mm)',pw:8.5*IN,ph:11*IN,shape:'round',r:5.6,s:54,m:3.5,
-  slots:grid([.469,3.18,5.898],[.427,3.091,5.766,8.432]).map(p=>[p[0]*IN,p[1]*IN])},
- squareA4:{name:'Square magnets · A4 · 12 slots (61 / 54 mm)',pw:210,ph:297,shape:'round',r:5.6,s:54,m:3.5,
+ magnet:{name:'Square magnets · US Letter · 12 slots (61 / 54 mm)',pw:8.5*IN,ph:11*IN,shape:'round',r:5.4,s:54,m:3.5,
+  slots:[[11.87,10.78],[80.85,10.78],[149.72,10.78],[11.87,78.57],[80.85,78.57],[149.72,78.57],[11.87,146.41],[80.85,146.41],[149.72,146.41],[11.87,214.2],[80.85,214.2],[149.72,214.2]]},
+ squareA4:{name:'Square magnets · A4 · 12 slots (61 / 54 mm)',pw:210,ph:297,shape:'round',r:5.4,s:54,m:3.5,
   slots:grid([10.25,78,145.75],[14.1,85.7,157.3,228.9])},
- badge:{name:'Round magnets · A4 · 8 slots (Ø70 / Ø58.5 mm)',pw:210,ph:297,shape:'circle',s:58.5,o:70,m:0,
-  slots:grid([19,114.2],[2.9,76.8,149.5,222.9]).map(p=>[p[0]+5.75,p[1]+5.75])}
+ badge:{name:'Round magnets · A4 · 6 slots (Ø70 / Ø58.5 mm)',pw:210,ph:297,shape:'circle',s:58.5,o:70,m:0,
+  slots:[[25.08,25.75],[120.31,25.75],[25.08,119.25],[120.31,119.25],[25.08,212.75],[120.31,212.75]]}   // Photo slot is inset 5.75 mm from the Ø70 mm frame; 20 mm page margins.
 };
 let cur='magnet',slots=[],tray=[],sel=-1,pendingSlot=null,defEnh=0,defLook='studio';
 const $=id=>document.getElementById(id),page=$('page');
@@ -226,54 +243,128 @@ function render(i){dirty.add(i);if(!raf)raf=requestAnimationFrame(()=>{raf=0;con
   px=Math.min(420,Math.round(d.clientWidth*(devicePixelRatio||1))||300),cv=d.querySelector('canvas'),pl=d.querySelector('.plus');
   if(st&&!(st.img.naturalWidth>0)){paint(cv,null,px);pl.style.display='grid';pl.textContent=st.img.bad?'⚠':'…';
    if(!st.img.bad)ensureImg(st.img).then(()=>render(j)).catch(()=>render(j));return}
-  paint(cv,st,px);pl.style.display=st?'none':'grid';pl.textContent='+'});ghost()})}
+  paint(cv,st,px);pl.style.display=st?'none':'grid';pl.textContent='+'});if(todo.includes(sel))updateQualityStatus();ghost()})}
+function updateQualityStatus(){
+ const box=$('qualityStatus'),st=slots[sel];
+ if(!st){box.hidden=true;box.textContent='';return}
+ box.title='Estimated source-photo pixels per inch at the PDF’s intended physical size. Guide: 300+ PPI high, 240–299 good, 180–239 fair, below 180 low. Printer dot density (DPI) is separate. Scaling the PDF changes effective PPI.';
+ box.hidden=false;
+ const im=st.img;
+ if(!(im.naturalWidth>0)){box.dataset.level='';box.textContent='Photo print resolution: loading…';return}
+ const [sx,sy,side]=cropRect(st,im.naturalWidth,im.naturalHeight),frameMm=T[cur].s,
+  ppi=Math.round(side/(frameMm/IN)),
+  cropW=Math.max(0,Math.min(im.naturalWidth,sx+side)-Math.max(0,sx)),
+  cropH=Math.max(0,Math.min(im.naturalHeight,sy+side)-Math.max(0,sy)),
+  level=ppi>=300?'High':ppi>=240?'Good':ppi>=180?'Fair':'Low';
+ box.dataset.level=level.toLowerCase();
+ box.textContent=`Photo detail: ${ppi} PPI · ${level} at PDF size
+Source crop: ${Math.round(cropW)} × ${Math.round(cropH)} px in ${frameMm} mm frame. Printer DPI is set in printer options; estimate assumes 100% / Actual Size.`;
+}
 function mark(){page.querySelectorAll('.slot').forEach(d=>d.classList.toggle('sel',+d.dataset.i===sel));
  const st=slots[sel];$('zoom').disabled=$('enh').disabled=$('look').disabled=$('br').disabled=$('det').disabled=$('auto').disabled=$('clr').disabled=!st;
  if(st){$('zoom').value=st.zoom*100;$('enh').value=st.enh;$('zv').textContent=st.zoom.toFixed(1)+'×';$('ev').textContent=st.enh;$('look').value=st.look;$('br').value=st.br||0;$('bv').textContent=st.br||0;$('bl').value=st.bl==null?8:st.bl;$('blv').textContent=st.bl==null?8:st.bl}
- $('sqr').disabled=!st;$('bl').disabled=!st;$('ext').disabled=!st;$('rep').disabled=sel<0;$('sqr').textContent=sqrLabel();$('ext').textContent=extLabel();$('ext').title=extTip();$('undo').disabled=!hist.length;$('redo').disabled=!redo.length;
+ updateQualityStatus();$('sqr').disabled=!st;$('bl').disabled=!st;$('ext').disabled=!st;$('rep').disabled=sel<0;$('sqr').textContent=sqrLabel();$('ext').textContent=extLabel();$('ext').title=extTip();$('undo').disabled=!hist.length;$('redo').disabled=!redo.length;
  $('info').textContent=sel<0?'Click a slot to select it.':'Slot '+(sel+1)+(st?'':' is empty — drop a photo here or click to browse.');ghost()}
 
 /* ---------- photos ---------- */
 /* ---------- photos: lazy loading, thumbnails, auto-fill ----------
-   Originals are never resized, re-encoded or modified. Two display-only helpers exist:
-   a small thumbnail for the photo box and a 1400px on-screen preview of photos that are in slots.
-   Printing and saved projects always use the original file. */
+   Source files are never modified. The 1400px on-screen preview and thumbnails are display-only.
+   HEIC/HEIF is decoded to full-resolution PNG for display; saved projects retain the original.
+   Printing embeds decoded photo pixels at native dimensions as lossless PNG. */
 const desk=window.artistDesk||null;
-const photoMime=n=>({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',bmp:'image/bmp'})[(String(n).split('.').pop()||'').toLowerCase()]||'image/jpeg';
-function makePhoto(f,path){const im=new Image();im.file=f||null;im.nm=(f&&f.name)||String(path||'').split(/[\\/]/).pop();
- let p=path||'';if(!p&&f&&desk){try{p=f.path||desk.pathFor(f)||''}catch(e){p=''}}im.path=p;return im}
+const photoMime=n=>({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',heic:'image/heic',heif:'image/heif'})[(String(n).split('.').pop()||'').toLowerCase()]||'image/jpeg';
+function makePhoto(f,path,options={}){
+ const im=new Image();im.file=f||null;im.nm=options.sourceName||(f&&f.name)||String(path||'').split(/[\\/]/).pop();
+ let p=path||'';if(!p&&f&&desk){try{p=f.path||desk.pathFor(f)||''}catch(e){p=''}}
+ im.path=p;im.sourcePath=options.sourcePath||'';im.sourceName=options.sourceName||im.nm;
+ im.uploadMeta=options.metadata||null;im.autoUpload=!!options.autoUpload;return im
+}
+const isHeic=im=>/\.(heic|heif)$/i.test(im.nm||'')||/\.(heic|heif)$/i.test(im.path||'')||/^image\/hei[cf]/i.test(im.file&&im.file.type||'');
+async function sourceFile(im){
+ if(im.file)return im.file;
+ const p=im.sourcePath||im.path;
+ if(p&&desk){im.file=new Blob([await desk.readFile(p)],{type:photoMime(im.sourceName||p)});im.mem=true;return im.file}
+ throw new Error('Photo file is unavailable.');
+}
+async function decodedFile(im){
+ if(im.displayFile)return im.displayFile;
+ if(im.dp)return im.dp;
+ return im.dp=(async()=>{
+  if(isHeic(im)){
+   if(!desk||!desk.convertHeic)throw new Error('HEIC/HEIF decoding requires the Artist Studio desktop app.');
+   const bytes=await (await sourceFile(im)).arrayBuffer();
+   im.displayFile=new Blob([await desk.convertHeic('',bytes)],{type:'image/png'});
+   return im.displayFile;
+  }
+  return sourceFile(im);
+ })().finally(()=>{im.dp=null});
+}
 const loaded=new Set();let exporting=false;
 function ensureImg(im){
  if(im.naturalWidth>0&&im.complete)return Promise.resolve(im);
  if(im.lp)return im.lp;
  return im.lp=(async()=>{
-  let f=im.file;
-  if(!f&&im.path&&desk){f=new Blob([await desk.readFile(im.path)],{type:photoMime(im.path)});im.file=f;im.mem=true}
-  if(!f)throw new Error('missing');
+  const f=await decodedFile(im);
   if(im.url)URL.revokeObjectURL(im.url);
   im.url=URL.createObjectURL(f);
   await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=im.url});
   const iw=im.naturalWidth,ih=im.naturalHeight,L=1400;
-  if(Math.max(iw,ih)>L){try{im.prev=await createImageBitmap(im,{resizeWidth:Math.round(iw>=ih?L:L*iw/ih),resizeHeight:Math.round(iw>=ih?L*ih/iw:L),resizeQuality:'high'})}catch(e){}}
+  if(Math.max(iw,ih)>L){try{
+   const width=Math.round(iw>=ih?L:L*iw/ih),height=Math.round(iw>=ih?L*ih/iw:L),
+    preview=await createImageBitmap(im,{resizeWidth:width,resizeHeight:height,resizeQuality:'high'});
+   if(preview.width===width&&preview.height===height)im.prev=preview;
+   else{
+    // Normalize EXIF-oriented images when ImageBitmap keeps the encoded pixel axes.
+    preview.close();const c=document.createElement('canvas');c.width=width;c.height=height;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(im,0,0,width,height);
+    im.prev=await createImageBitmap(c);
+   }
+  }catch(e){}}
   loaded.add(im);im.lp=null;if(!exporting)trim();return im})().catch(e=>{im.lp=null;im.bad=true;throw e});
 }
 function releaseImg(im){loaded.delete(im);if(im.prev){try{im.prev.close()}catch(e){}im.prev=null}
- im.lp=null;im.onload=im.onerror=null;im.removeAttribute('src');if(im.url){URL.revokeObjectURL(im.url);im.url=null}if(im.mem)im.file=null}
+ im.lp=null;im.dp=null;im.onload=im.onerror=null;im.removeAttribute('src');if(im.url){URL.revokeObjectURL(im.url);im.url=null}im.displayFile=null;if(im.mem)im.file=null}
 function trim(){if(loaded.size<=24)return;const keep=new Set(slots.filter(Boolean).map(s=>s.img));
  for(const im of [...loaded]){if(loaded.size<=24)break;if(!keep.has(im))releaseImg(im)}}
 /* thumbnails for the photo box: made one or two at a time in the background */
 const thQ=[];let thRun=0;const BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 function thumbFor(im){if(im.thUrl||im.thQ)return;im.thQ=true;thQ.push(im);pump()}
 function pump(){while(thRun<2&&thQ.length){const im=thQ.shift();thRun++;
- (async()=>{try{let f=im.file;if(!f&&im.path&&desk)f=new Blob([await desk.readFile(im.path)],{type:photoMime(im.path)});
-  const b=await createImageBitmap(f,{resizeWidth:240,resizeQuality:'medium'}),c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);b.close();
-  im.thUrl=c.toDataURL('image/jpeg',.78);if(im.thEl)im.thEl.src=im.thUrl}catch(e){im.bad=true}
+ (async()=>{try{const f=await decodedFile(im);
+  const b=await createImageBitmap(f,{resizeWidth:240,resizeQuality:'high'}),c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);b.close();
+  im.thUrl=c.toDataURL('image/png');if(im.thEl)im.thEl.src=im.thUrl}catch(e){im.bad=true}
   thRun--;im.thQ=false;pump()})()}}
-function trayEl(im){const c=new Image();c.draggable=true;c.title=im.nm||'';c.src=im.thUrl||BLANK;
- c.ondragstart=e=>e.dataTransfer.setData('text/plain','t'+tray.indexOf(im));im.thEl=c;if(!im.thUrl)thumbFor(im);return c}
+function uploadStatus(im,text,state){
+ if(!im.checkEl)return;
+ im.checkEl.textContent=text;im.checkEl.dataset.state=state||'pending';
+}
+async function verifyUploadedPhoto(im){
+ uploadStatus(im,'Loading and checking original photo…','pending');
+ await ensureImg(im);
+ const original=await sourceFile(im);
+ const result=await UploadIntegrity.verifyUploadedFile(await original.arrayBuffer(),im.naturalWidth,im.naturalHeight,im.uploadMeta);
+ im.verification=result;
+ if(result.ok)uploadStatus(im,'✓ Matches Dropbox upload · '+result.width+' × '+result.height+' px','verified');
+ else uploadStatus(im,'⚠ Upload file or resolution does not match Dropbox','failed');
+ return result;
+}
+function trayEl(im){
+ const card=document.createElement('div');card.className='photo-card';
+ const c=new Image();c.draggable=true;c.title=im.nm||'';c.src=im.thUrl||BLANK;
+ c.ondragstart=e=>e.dataTransfer.setData('text/plain','t'+tray.indexOf(im));im.thEl=c;card.append(c);
+ if(im.autoUpload){
+  const check=document.createElement('div');check.className='photo-check';im.checkEl=check;card.append(check);
+  if(im.verification&&im.verification.ok)uploadStatus(im,'✓ Upload verified · '+im.verification.width+' × '+im.verification.height+' px','verified');
+  else if(im.verification)uploadStatus(im,'⚠ Upload verification failed','failed');
+  else if(im.uploadMeta)uploadStatus(im,'Verifying Dropbox upload…','pending');
+  else uploadStatus(im,'⚠ No upload metadata; original cannot be verified','failed');
+ }
+ if(!im.thUrl)thumbFor(im);
+ return card
+}
 function trayInfo(){$('thint').textContent=tray.length?tray.length+' photo'+(tray.length>1?'s':'')+' · scroll this box to browse · drag one onto a slot to place or replace it':'Drop photos on the page, or use Add photos.'}
 function drawTray(){const t=$('tray'),fr=document.createDocumentFragment();t.innerHTML='';tray.forEach(im=>fr.append(trayEl(im)));t.append(fr);trayInfo()}
-const IMG_RE=/\.(jpe?g|png|webp|gif|bmp)$/i;
+const IMG_RE=/\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i;
 async function addFiles(files,target){
  const list=[...files].filter(f=>(f.type||'').startsWith('image/')||IMG_RE.test(f.name));
  if(!list.length)return;
@@ -304,14 +395,14 @@ function placeInOrder(ims){
 const AI='http://127.0.0.1:8765',say=t=>{$('msg').textContent=t};let aiOK=false,lock=true,aiInfo={};
 const sqrLabel=()=>T[cur].shape==='circle'?'Fit in circle':'Make square';
 const extLabel=()=>!aiOK?'Extend (desktop app only)':(aiInfo.cloud?'Extend $':'Extend (offline, free)');
-const extTip=()=>aiOK?(aiInfo.cloud?'$ Uses paid AI credit on every click. Fills the empty area around the photo with generated scenery.':'Runs on your computer, no cost. Fills the empty area around the photo.'):'Extend runs only in the desktop app.';
+const extTip=()=>aiOK?(aiInfo.cloud?'$ Uses paid AI credit on every click. Fills the empty area around the photo with generated scenery.'+(aiInfo.analyze?' It first looks at the photo and avoids extending through a person who is cut off at an edge.':''):'Runs on your computer, no cost. Fills the empty area around the photo.'):'Extend runs only in the desktop app.';
 const union=bs=>{bs=bs.filter(b=>b&&b[2]>b[0]&&b[3]>b[1]);if(!bs.length)return null;const m=.02,c=v=>Math.min(1,Math.max(0,v));
  return [c(Math.min(...bs.map(b=>b[0]))-m),c(Math.min(...bs.map(b=>b[1]))-m),c(Math.max(...bs.map(b=>b[2]))+m),c(Math.max(...bs.map(b=>b[3]))+m)]};
-const local=async(path,im)=>{await ensureImg(im);return fetch(AI+path,{method:'POST',body:im.file}).then(r=>{if(!r.ok)throw 0;return r})};
+const local=async(path,im)=>{await ensureImg(im);return fetch(AI+path,{method:'POST',body:im.displayFile||im.file}).then(r=>{if(!r.ok)throw 0;return r})};
 async function claudeBoxes(im){
  const sm=window.claude&&await claude.use('sample');if(!sm||!(await sm.limits()).images)throw{code:'unavailable'};
  const k=Math.min(1,768/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
- c.getContext('2d').drawImage(im,0,0,c.width,c.height);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+ c.getContext('2d').drawImage(im,0,0,c.width,c.height);const blob=await new Promise(r=>c.toBlob(r,'image/png'));
  const j=await sm.json('Find every person, pet and main object of interest in the attached photo. Reply with ONLY JSON like {"subjects":[{"x0":0.1,"y0":0.2,"x1":0.5,"y1":0.9}]}. Each box must fully enclose one whole subject (head to toe for people, including hands, hats and held items), as fractions 0-1 of image width and height from the top-left. Never omit anyone, including small children or people at the edges.',{images:[blob],modelTier:'default',cache:false});
  return union(((j&&j.subjects)||[]).map(v=>[v.x0,v.y0,v.x1,v.y1]))}
 async function getSubjects(im){return aiOK?union((await(await local('/subjects',im)).json()).boxes):claudeBoxes(im)}
@@ -357,15 +448,21 @@ $('sqr').onclick=()=>{const st=slots[sel];if(!st||!(st.img.naturalWidth>0))retur
  say((circ?'Whole photo fitted inside the circle.':'Whole photo fitted in the square.')+' Click Extend to fill the empty area (optional).')};
 $('ext').onclick=async()=>{const st=slots[sel];if(!st||!(st.img.naturalWidth>0))return;
  if(!aiOK){say('Extend runs only in the desktop app (helper not connected).');return}
- const im=st.img,iw=im.naturalWidth,ih=im.naturalHeight,mx=Math.max(iw,ih),[sx,sy,s]=cropRect(st,iw,ih);
+ const im=st.img,iw=im.naturalWidth,ih=im.naturalHeight,mx=Math.max(iw,ih);let[sx,sy,s]=cropRect(st,iw,ih);
  if(sx>=-1&&sy>=-1&&sx+s<=iw+1&&sy+s<=ih+1){say('Nothing to extend: the photo already fills this slot. Zoom out or click '+sqrLabel()+' first.');return}
  if(st.bg&&bgOK(st.bg,sx,sy,s,iw,ih)){say('Already extended for this framing.');return}
+ checkpoint();const old={cx:st.cx,cy:st.cy};let an=null,moved='',warn='';
+ if(aiInfo.analyze){say('Looking at the photo to see where people are cut off…');try{an=await(await local('/analyze',im)).json()}catch(e){an=null}}
+ if(an&&an.edges){const E=an.edges,P=k=>!!(E[k]&&E[k].person);
+  if(sy<-1||sy+s>ih+1){if(P('bottom')&&!P('top')){st.cy=(ih-s/2)/ih;moved='bottom'}else if(P('top')&&!P('bottom')){st.cy=(s/2)/ih;moved='top'}else if(P('top')&&P('bottom'))warn=' People are cut off at both the top and the bottom, so the new area may look odd. Zooming in instead may work better.'}
+  if(sx<-1||sx+s>iw+1){if(P('right')&&!P('left')){st.cx=(iw-s/2)/iw;moved+=(moved?' and ':'')+'right'}else if(P('left')&&!P('right')){st.cx=(s/2)/iw;moved+=(moved?' and ':'')+'left'}else if(P('left')&&P('right'))warn=' People are cut off at both sides, so the new area may look odd. Zooming in instead may work better.'}
+  [sx,sy,s]=cropRect(st,iw,ih)}
  const need=2*(Math.max(Math.abs(sx+s/2-iw/2),Math.abs(sy+s/2-ih/2))+s/2)*1.12,f=Math.max(1,need/mx);
  say('Extending… this can take up to a minute.');
- try{const r=await local('/outpaint?scale='+f.toFixed(3),im),g=+(r.headers.get('X-Scale')||f),bmp=await createImageBitmap(await r.blob());
-  checkpoint();st.bg={cv:bmp,C:g*mx};render(sel);mark();
-  say(r.headers.get('X-Engine')==='cloud'?'Extended ($ used). Adjust Blend if the join shows; use Undo if it looks wrong.':'Extended with the offline model'+(r.headers.get('X-Note')?' - '+r.headers.get('X-Note'):'.')+' Use Undo if it looks wrong.')}
- catch(e){say('Extend failed — is the helper running?')}};
+ try{const r=await local('/outpaint?scale='+f.toFixed(3)+(an&&an.edges?'&an='+encodeURIComponent(JSON.stringify(an)):''),im),g=+(r.headers.get('X-Scale')||f),bmp=await createImageBitmap(await r.blob());
+  st.bg={cv:bmp,C:g*mx};render(sel);mark();
+  say((r.headers.get('X-Engine')==='cloud'?'Extended ($ used). ':'Extended with the offline model'+(r.headers.get('X-Note')?' - '+r.headers.get('X-Note'):'.')+' ')+(moved?'The photo was moved to the '+moved+' edge because a person is cut off there, so only the other side was extended. ':'')+'Adjust Blend if the join shows; use Undo if it looks wrong.'+warn)}
+ catch(e){st.cx=old.cx;st.cy=old.cy;render(sel);mark();say('Extend failed — is the helper running?')}};
 $('all').onclick=()=>{const c=slots[sel];if(!c)return;checkpoint();slots.forEach((s,i)=>{if(s){s.enh=c.enh;s.look=c.look;s.br=c.br||0;render(i)}})};
 $('clr').onclick=()=>{checkpoint();slots[sel]=null;render(sel);mark()};
 $('add').onclick=()=>{pendingSlot=null;$('file').click()};
@@ -415,22 +512,50 @@ async function saveBlob(blob,name,ok,sy=say){
  catch(e){sy(e&&e.code==='declined'?'Save cancelled.':'Could not save ('+(e&&e.code||'error')+').')}}
 const toBlob=u=>{const [h,b]=u.split(','),bin=atob(b),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:h.slice(5,h.indexOf(';'))})};
 const fileB64=f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(',')[1]);fr.readAsDataURL(f)});
+async function losslessPng(source,w,h,settings){
+ const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d',{colorSpace:'srgb'}).drawImage(source,0,0,w,h);
+ if(settings)enhance(c,settings);
+ const blob=await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('Could not encode full-resolution PNG.')),'image/png'));
+ return 'data:image/png;base64,'+await fileB64(blob);
+}
+async function photoResource(im,st,cache){
+ let variants=cache.get(im);
+ if(!variants){variants=new Map();cache.set(im,variants)}
+ const key=JSON.stringify([st.look,st.enh,st.br||0]);
+ if(variants.has(key))return variants.get(key);
+ await ensureImg(im);
+ const width=im.naturalWidth,height=im.naturalHeight;
+ const resource={data:await losslessPng(im,width,height,st),alias:'photo-'+cache.nextAlias++,width,height};
+ variants.set(key,resource);return resource;
+}
+async function backgroundResource(bg,cache){
+ if(cache.has(bg.cv))return cache.get(bg.cv);
+ const resource={data:await losslessPng(bg.cv,bg.cv.width,bg.cv.height),alias:'background-'+cache.size};
+ cache.set(bg.cv,resource);return resource;
+}
+function clipPhotoSlot(doc,t,x,y){
+ if(t.shape==='circle')doc.circle(x+t.s/2,y+t.s/2,t.s/2,null);
+ else if(t.r)doc.roundedRect(x,y,t.s,t.s,t.r,t.r,null);
+ else doc.rect(x,y,t.s,t.s,null);
+ doc.clip();doc.discardPath();
+}
 async function projectJSON(){sync();const photos=[],map=new Map(),idx=im=>{if(!map.has(im)){map.set(im,photos.length);photos.push(im)}return map.get(im)};
  tray.forEach(idx);pages.forEach(pg=>pg.slots.forEach(s=>s&&idx(s.img)));
  const out={app:'artist-studio',v:2,gap,pi,photos:[],pages:[]};
- for(const im of photos){const e={n:im.nm||'photo'};
-  if(im.path)e.p=im.path;                                          // desktop: the original file stays where it is, untouched
+ for(const im of photos){const e={n:im.sourceName||im.nm||'photo'};
+  if(im.uploadMeta)e.vfy=im.uploadMeta;
+  if(im.sourcePath||im.path)e.p=im.sourcePath||im.path;              // desktop: keep the original file path, not a decoded preview
   else if(im.file){e.t=im.file.type;e.d=await fileB64(im.file)}    // browser: the exact original bytes, never re-encoded
   out.photos.push(e)}
  out.pages=pages.map(pg=>({tpl:pg.tpl,slots:T[pg.tpl].slots.map((_,i)=>{const s=pg.slots[i];if(!s)return null;
   const o={p:map.get(s.img),zoom:s.zoom,cx:s.cx,cy:s.cy,enh:s.enh,look:s.look,br:s.br||0,bl:s.bl==null?8:s.bl,subj:s.subj||null};
-  if(s.bg){const c=document.createElement('canvas');c.width=s.bg.cv.width;c.height=s.bg.cv.height;c.getContext('2d').drawImage(s.bg.cv,0,0);o.bg={u:c.toDataURL('image/jpeg',.92),C:s.bg.C}}return o})}));
+  if(s.bg){const c=document.createElement('canvas');c.width=s.bg.cv.width;c.height=s.bg.cv.height;c.getContext('2d').drawImage(s.bg.cv,0,0);o.bg={u:c.toDataURL('image/png'),C:s.bg.C}}return o})}));
  return JSON.stringify(out)}
 async function loadProject(text){
  const d=JSON.parse(text);if(d.app!=='artist-studio'||!d.pages)throw new Error('format');
  const ims=(d.photos||[]).map(e=>{
   if(typeof e==='string')return makePhoto(toBlob(e));                       // older project files
-  if(e.p){const im=makePhoto(null,e.p);im.mem=true;return im}
+  if(e.p){const im=makePhoto(null,e.p,{sourceName:e.n,metadata:e.vfy,autoUpload:!!e.vfy});im.mem=true;return im}
   if(e.d){const im=makePhoto(new Blob([Uint8Array.from(atob(e.d),c=>c.charCodeAt(0))],{type:e.t||photoMime(e.n)}));im.nm=e.n;return im}
   return null});
  let missing=0;
@@ -438,7 +563,9 @@ async function loadProject(text){
  const np=await Promise.all(d.pages.map(async pg=>({tpl:T[pg.tpl]?pg.tpl:'magnet',slots:await Promise.all(pg.slots.map(async o=>o&&ims[o.p]?{img:ims[o.p],zoom:o.zoom,cx:o.cx,cy:o.cy,enh:o.enh,look:o.look,br:o.br||0,bl:o.bl,subj:o.subj||undefined,bg:o.bg?{cv:await createImageBitmap(toBlob(o.bg.u)),C:o.bg.C}:undefined}:null))})));
  [...loaded].forEach(releaseImg);
  tray=ims.filter(Boolean);pages=np;gap=d.gap||'#ffffff';$('gapc').value=gap;pi=Math.min(d.pi||0,np.length-1);cur=pages[pi].tpl;slots=pages[pi].slots;sel=-1;hist=[];redo=[];
- $('tpl').value=cur;build();renderPages();drawTray();return{pages:np.length,missing}}
+ $('tpl').value=cur;build();renderPages();drawTray();
+ tray.filter(im=>im.uploadMeta).forEach(im=>verifyUploadedPhoto(im).catch(error=>uploadStatus(im,'⚠ Could not verify: '+error.message,'failed')));
+ return{pages:np.length,missing}}
 const pgTxt=k=>k.pages+' page'+(k.pages>1?'s':'')+(k.missing?' ('+k.missing+' photo file(s) could not be found, marked ⚠)':'');
 $('savep').onclick=async()=>{say('Saving project…');
  try{const json=await projectJSON();
@@ -450,9 +577,68 @@ $('openp').onclick=async()=>{if(!desk){$('pfile').click();return}
 $('pfile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;say('Opening project…');
  try{say('Project opened: '+pgTxt(await loadProject(await f.text()))+'.')}catch(err){say('Could not open that file.')}};
 /* autosave (desktop): every change is written a moment later, and the last project is restored at start-up */
-let saveT=0;
-function scheduleSave(){if(!desk)return;clearTimeout(saveT);saveT=setTimeout(async()=>{try{await desk.autosave(await projectJSON())}catch(e){}},1200)}
-function restoreAuto(){if(!desk)return;desk.loadAuto().then(async t=>{if(!t)return;const k=await loadProject(t);if(k.pages>1||pages.some(p=>p.slots.some(Boolean)))say('Restored your last project: '+pgTxt(k)+'.')}).catch(()=>{})}
+let saveT=0,jobValidationPending=false;
+function scheduleSave(){if(!desk||jobValidationPending)return;clearTimeout(saveT);saveT=setTimeout(async()=>{try{await desk.autosave(await projectJSON())}catch(e){}},1200)}
+function restoreAuto(){if(!desk)return;desk.loadAuto().then(async t=>{if(!t){say('Nothing to restore yet.');return}const k=await loadProject(t);say('Restored your last session: '+pgTxt(k)+'.')}).catch(()=>say('Could not restore the last session.'))}
+function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.append(d);setTimeout(()=>d.classList.add('out'),5200);setTimeout(()=>d.remove(),5800)}
+$('clrtray').onclick=()=>{if(!tray.length){say('The photo box is already empty.');return}
+ const used=new Set();pages.forEach(pg=>pg.slots.forEach(s=>s&&used.add(s.img)));slots.forEach(s=>s&&used.add(s.img));
+ tray.forEach(im=>{im.thEl=null;if(!used.has(im))releaseImg(im)});tray=[];thQ.length=0;drawTray();say('Photo box cleared. Photos already placed on pages stay where they are.')};
+if(desk)$('restore').hidden=false;$('restore').onclick=restoreAuto;
+/* a finished guest upload (desktop app): open the right template, place the photos in order, save the project, tell the user */
+async function runJob(job){
+ document.title='Artist Studio – '+job.name;
+ $('uploadFailure').hidden=true;jobValidationPending=true;
+ const tpl=job.magnet==='round'?'badge':'magnet';
+ cur=tpl;pages=[{tpl,slots:[]}];pi=0;slots=pages[0].slots;sel=-1;tray=[];hist=[];redo=[];$('tpl').value=cur;build();renderPages();
+ const ims=job.photos.map(p=>makePhoto(null,p,{
+  sourcePath:p,sourceName:p.split(/[\\/]/).pop(),metadata:(job.photoMetadata||{})[p]||null,autoUpload:true,
+ }));
+ ims.forEach(im=>tray.push(im));drawTray();placeInOrder(ims);
+ try{
+  if(job.uploadManifestVersion===1&&ims.some(im=>!im.uploadMeta))throw new Error('One or more photos are missing upload verification metadata.');
+  const failures=[];
+  for(const im of ims){
+   if(!im.uploadMeta){
+    try{await ensureImg(im);uploadStatus(im,'⚠ Legacy upload: server copy cannot be verified','failed')}
+    catch(error){uploadStatus(im,'⚠ Could not decode: '+error.message,'failed');failures.push(im.sourceName+': '+error.message)}
+    continue;
+   }
+   try{
+    const result=await verifyUploadedPhoto(im);
+    if(!result.ok)failures.push(im.sourceName+': Dropbox checksum or decoded dimensions do not match.');
+   }catch(error){uploadStatus(im,'⚠ Could not verify: '+error.message,'failed');failures.push(im.sourceName+': '+error.message)}
+  }
+  if(failures.length)throw new Error(failures.join(' '));
+  const saved=await desk.writeProject(job.projectPath,await projectJSON());
+  if(!saved)throw new Error('The guest project could not be saved.');
+  await desk.jobDone();jobValidationPending=false;
+  const n=pages.length,info=job.name+' · '+(job.magnet==='round'?'round':'square')+' magnets · '+ims.length+' photo'+(ims.length===1?'':'s')+' · '+n+' page'+(n>1?'s':'');
+  toast('✓ Project saved: '+info);desk.notify('Project saved',info);
+  say('Project saved to '+saved+'. '+(job.magnetKnown?'':'The guest did not choose round or square, so square was used. ')+(job.missing?job.missing+' photo(s) had not arrived yet. ':'')+'Every photo decoded before completion; green checks indicate the local file matches Dropbox upload bytes and resolution.');
+ }catch(error){
+  jobValidationPending=false;
+  try{await desk.jobFailed()}catch(failure){console.error('Could not release failed upload job:',failure)}
+  $('uploadFailureText').textContent=error.message||'The upload could not be verified.';
+  $('uploadFailure').hidden=false;
+  say('Upload not marked complete. '+$('uploadFailureText').textContent+' Check Dropbox sync, then retry.');
+ }
+}
+$('uploadRetry').onclick=async()=>{
+ try{if(!await desk.retryJob())throw new Error('This upload job is no longer available.')}
+ catch(error){say('Could not retry the upload: '+error.message)}
+};
+let upState=null;
+$('dpib').onclick=e=>{e.stopPropagation();say('The selected-photo readout shows effective image PPI at the PDF’s intended size. Printer DPI is controlled separately in the printer driver; print at 100% / Actual Size to match the estimate.')};
+const needUpdate=()=>say('Guest uploads need the latest app files: install the newest main.js, preload.js and inbox.js, then restart the app.');
+async function upRefresh(){if(!desk||!desk.uploadsState)return false;upState=await desk.uploadsState();$('upwatch').textContent='Watch for new uploads: '+(upState.watch?'on ✓':'off');return true}
+$('upfolder').onclick=async()=>{if(!desk.uploadsChoose){needUpdate();return}upState=await desk.uploadsChoose();await upRefresh();say(upState.inbox?'Watching '+upState.inbox+'. Finished guest uploads will open here automatically.':'No folder chosen.')};
+$('upwatch').onclick=async e=>{e.stopPropagation();if(!desk.uploadsWatch){needUpdate();return}upState=await desk.uploadsWatch(!(upState&&upState.watch));await upRefresh();say('Watching for guest uploads: '+(upState.watch?'on':'off')+'.')};
+$('upcheck').onclick=async()=>{if(!desk.uploadsCheck){needUpdate();return}say('Checking the uploads folder…');try{say((await desk.uploadsCheck()).text)}catch(e){say('Could not check the uploads folder.')}};
+if(desk)['upfolder','upwatch','upcheck'].forEach(i=>$(i).hidden=false);
+async function startJob(){if(!desk)return;if(!desk.getJob){needUpdate();return}
+ try{const job=await desk.getJob();if(job){runJob(job);return}}catch(e){}
+ if(await upRefresh())say(upState.inbox?'Watching for guest uploads in '+upState.inbox+(upState.watch?'.':' (paused).'):'No uploads folder chosen yet. Open File → Choose uploads folder… to start receiving guest uploads.');else needUpdate()}
 /* View menu: appearance and font, remembered between sessions */
 const THEMES=[['system','Match system'],['light','Light'],['dark','Dark'],['midnight','Midnight blue'],['ocean','Ocean'],['forest','Forest'],['sunset','Sunset'],['grape','Grape'],['rose','Rose']];
 const FONTS=[['system','System',''],['clean','Clean','"Avenir Next","Helvetica Neue",Arial,sans-serif'],['rounded','Rounded','ui-rounded,"SF Pro Rounded","Avenir Next Rounded","Avenir Next",system-ui,sans-serif'],['serif','Serif','Georgia,"Iowan Old Style",serif'],['mono','Mono','Menlo,"SF Mono",Consolas,monospace'],['hand','Handwritten','"Marker Felt","Bradley Hand","Segoe Print",cursive']];
@@ -472,10 +658,14 @@ $('exp').onclick=async()=>{
  if(!list.length){say('Add at least one photo first.');return}
  say('Rendering…');await new Promise(r=>setTimeout(r,30));
  const rgb=[1,3,5].map(i=>parseInt(gap.slice(i,i+2),16)),white=gap.toLowerCase()==='#ffffff';let doc=null;
+ const photos=new Map(),backgrounds=new Map();photos.nextAlias=0;
+ let restoreIcc=()=>{},pdfBlob;
  try{
+  if(!desk||!desk.srgbProfile)throw new Error('Color-managed PDF export requires the Artist Studio desktop app.');
+  const srgbProfile=await desk.srgbProfile();
   for(let pn=0;pn<list.length;pn++){const pg=list[pn];cur=pg.tpl;const t=T[cur],o=t.pw>t.ph?'l':'p';
-   if(!doc)doc=new jspdf.jsPDF({unit:'mm',format:[t.pw,t.ph],orientation:o,compress:true});else doc.addPage([t.pw,t.ph],o);
-   doc.setLineWidth(.15);const px=Math.round(t.s/IN*300);
+   if(!doc){doc=new jspdf.jsPDF({unit:'mm',format:[t.pw,t.ph],orientation:o,compress:true});restoreIcc=PdfIcc.registerSrgbIcc(doc,srgbProfile)}else doc.addPage([t.pw,t.ph],o);
+   doc.setLineWidth(.15);
    for(let i=0;i<t.slots.length;i++){const [x,y]=t.slots[i];
     if(t.o){const cx=x+t.s/2,cy=y+t.s/2;
      if(!white){doc.setFillColor(rgb[0],rgb[1],rgb[2]);doc.circle(cx,cy,t.o/2,'F')}
@@ -483,12 +673,21 @@ $('exp').onclick=async()=>{
     else if($('guides').checked){doc.setDrawColor(190);doc.rect(x-t.m,y-t.m,t.s+2*t.m,t.s+2*t.m)}
     const st=pg.slots[i];if(!st)continue;
     try{await ensureImg(st.img)}catch(err){missing++;continue}
-    const c=document.createElement('canvas');paint(c,st,px,true);if(!slots.some(s=>s&&s.img===st.img))releaseImg(st.img);const png=!!t.o&&!white;let data;
-    if(png)data=c.toDataURL('image/png');else{const f=document.createElement('canvas');f.width=f.height=px;const g=f.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,px,px);g.drawImage(c,0,0);data=f.toDataURL('image/jpeg',.95)}
-    doc.addImage(data,png?'PNG':'JPEG',x,y,t.s,t.s);
+    const photo=await photoResource(st.img,st,photos);
+    const [sx,sy,s]=cropRect(st,photo.width,photo.height),k=t.s/s;
+    doc.saveGraphicsState();clipPhotoSlot(doc,t,x,y);
+    if(st.bg){
+     const bg=await backgroundResource(st.bg,backgrounds),ox=(st.bg.C-photo.width)/2,oy=(st.bg.C-photo.height)/2;
+     doc.addImage(bg.data,'PNG',x-(sx+ox)*k,y-(sy+oy)*k,st.bg.C*k,st.bg.C*k,bg.alias);
+    }
+    doc.addImage(photo.data,'PNG',x-sx*k,y-sy*k,photo.width*k,photo.height*k,photo.alias);
+    doc.restoreGraphicsState();
     say('Rendering page '+(pn+1)+'/'+list.length+', slot '+(i+1)+'/'+t.slots.length+'…');await new Promise(r=>setTimeout(r,0))}}
- }finally{cur=keep;exporting=false;trim()}
- await saveBlob(doc.output('blob'),'artist-print.pdf','Saved. Print at 100% / Actual size.'+(missing?' '+missing+' photo(s) could not be found and were left blank.':''))
+  for(const im of photos.keys())if(!slots.some(s=>s&&s.img===im))releaseImg(im);
+  pdfBlob=doc.output('blob');
+ }catch(e){say('PDF export failed: '+(e.message||String(e)));throw e}
+ finally{restoreIcc();cur=keep;exporting=false;trim()}
+ await saveBlob(pdfBlob,'artist-print-full-resolution.pdf','Saved. Photos are embedded at their original pixel dimensions with an sRGB ICC profile. Print at 100% / Actual size.'+(missing?' '+missing+' photo(s) could not be found and were left blank.':''))
 };
 /* ================= RESUME BUILDER ================= */
 const SECK=['summary','skills','experience','projects','education','certs','extra'];
@@ -733,9 +932,9 @@ function qInit(){try{const v=JSON.parse(localStorage.getItem('artist.qr'));if(v&
  const bind=(id,k)=>{const el=$(id);el.value=QRS[k];el.oninput=()=>{QRS[k]=el.value;qrRender()}};
  bind('qu','url');bind('qk','key');bind('qt','title');bind('qc','cap');bind('ql','lvl');bind('qps','ps');bind('qf','fg');bind('qb','bg')}
 const setMode=m=>{$('magApp').hidden=m!=='m';$('fmenu').hidden=m!=='m';$('resApp').hidden=m!=='r';$('qrApp').hidden=m!=='q';
- $('tabM').className=m==='m'?'pri':'';$('tabR').className=m==='r'?'pri':'';$('tabQ').className=m==='q'?'pri':'';if(m==='r')rRender();if(m==='q')qrRender()};
+ $('tabM').className=m==='m'?'pri':'';$('tabR').className=m==='r'?'pri':'';$('tabQ').className=m==='q'?'pri':'';if(m==='m')updateQualityStatus();else $('qualityStatus').hidden=true;if(m==='r')rRender();if(m==='q')qrRender()};
 $('tabM').onclick=()=>setMode('m');$('tabR').onclick=()=>setMode('r');$('tabQ').onclick=()=>setMode('q');
-build();renderPages();rInit();initView();trayInfo();restoreAuto();qInit();
+build();renderPages();rInit();initView();trayInfo();qInit();startJob();
 </script>
 </body>
 </html>
