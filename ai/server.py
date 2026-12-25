@@ -1,6 +1,10 @@
-"""Local AI helper for Artist Studio (CPU only, no Stable Diffusion).
+"""Local AI helper for Artist Studio.
+
+The helper exposes a loopback HTTP API on port 8765 for subject detection,
+optional cloud outpainting, optional vision analysis, and local LaMa fallback:
   POST /subjects            body = image bytes -> {"boxes": [[x0,y0,x1,y1], ...]} (fractions)
-  POST /outpaint?scale=2.4  body = image bytes -> PNG of the photo extended on a larger canvas (LaMa)
+  POST /analyze             body = image bytes -> detected scene and edge subjects
+  POST /outpaint?scale=2.4  body = image bytes -> lossless PNG of the extended canvas
 """
 import io, os, json, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,15 +12,50 @@ from urllib.parse import urlparse, parse_qs
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter
 #from dotenv import load_dotenv
-from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAMA = os.path.join(HERE, 'models', 'lama_fp32.onnx')
 LOCK = threading.Lock()
 CFG = os.path.join(HERE, 'config.json')
+ENV_FILE = os.path.join(os.path.dirname(HERE), '.env')
 DEBUG_DIR = os.path.join(HERE, 'debug')
 _lama = None
 _rembg = None
+
+
+def get_api_key(cfg):
+    """Resolve credentials from the process environment, .env, then legacy config."""
+    names = ('API_KEY', 'api_key', 'OPENAI_API_KEY')
+    dotenv = {}
+    try:
+        with open(ENV_FILE, encoding='utf-8') as env_file:
+            for raw in env_file:
+                line = raw.strip()
+                if line.startswith('export '):
+                    line = line[7:].lstrip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                name, value = line.split('=', 1)
+                name, value = name.strip(), value.strip()
+                if name in names:
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                        value = value[1:-1]
+                    dotenv[name] = value.strip()
+    except FileNotFoundError:
+        pass
+
+    placeholders = {'paste-your-key-here', 'replace_with_your_api_key'}
+    for source in (os.environ, dotenv):
+        for name in names:
+            value = source.get(name, '').strip()
+            if value and value.lower() not in placeholders:
+                return value
+
+    configured = cfg.get('api_key', '') if isinstance(cfg, dict) else ''
+    value = configured.strip() if isinstance(configured, str) else ''
+    if value and value.lower() not in placeholders:
+        return value
+    raise UserError('No API key found. Set API_KEY in the process environment or .env file. The legacy ai/config.json api_key field is also supported.')
 
 
 def load_img(data):
@@ -135,9 +174,10 @@ DEFAULT_PROMPT = ('Outpaint this photograph. The photo sits in the middle; fill 
                   'taken by the same camera at the same moment. At each edge, continue exactly what is already there (sky continues as sky, water as water, ground as ground, '
                   'a wall as a wall, a crowd as the same crowd) with the same lighting, colour temperature, perspective, sharpness, depth of field and grain. '
                   'Add nothing new: no curtains, canopies, drapes, flowers, plants, decorations, furniture, buildings, signs, people, faces, text, logos, borders or vignettes '
-                  'unless they are already visible touching that edge. Keep every original pixel unchanged.')
+                  'unless they are already visible touching that edge. Never duplicate or repeat any person, limb, hand, face, animal or object that touches an edge: where a subject is '
+                  'cut by an edge, keep the new area to the plain surroundings (grass, sky, floor, wall). Keep every original pixel unchanged.')
 # keys in ai/config.json that are NOT sent to the image service; every other key is sent as-is (model, quality, complexity, size, ...)
-RESERVED = {'provider', 'api_key', 'draft', 'debug', 'prompt', 'prompt_extra'}
+RESERVED = {'provider', 'api_key', 'draft', 'debug', 'prompt', 'prompt_extra', 'describe_model', 'describe_params'}
 
 
 def as_bool(v, default=True):
@@ -166,6 +206,73 @@ def dump_debug(cfg, **files):
             f.write(data)
 
 
+ANALYZE_PROMPT = ('You are helping to extend a photograph beyond its edges. Look at the photo and reply with ONLY a JSON object, no other text: '
+                  '{"scene": "<one short sentence: who or what is in it and where>", "edges": {"top": {"cut": "<what the top edge cuts through, or empty>", "person": <true or false>}, '
+                  '"bottom": {"cut": "", "person": false}, "left": {"cut": "", "person": false}, "right": {"cut": "", "person": false}}}. '
+                  'An edge cuts a subject when part of a person, animal, vehicle or large object touches or crosses it; set "person" to true when that subject is a person or animal. '
+                  'Plain background such as sky, grass, wall or floor does not count. Keep every text under 12 words.')
+
+
+def analyze(data):
+    """Ask a small vision model what is in the photo and which edges cut through people. Needs "describe_model" in config.json."""
+    import urllib.request, urllib.error, base64
+    try:
+        cfg = json.load(open(CFG))
+    except Exception:
+        raise UserError('No ai/config.json found.')
+    model = cfg.get('describe_model')
+    if not model or cfg.get('provider', 'openai') != 'openai':
+        return {}
+    api_key = get_api_key(cfg)
+    im = load_img(data)
+    k = min(1.0, 768 / max(im.size))
+    im = im.resize((max(1, round(im.size[0] * k)), max(1, round(im.size[1] * k))), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, 'PNG')
+    body = {'model': model, 'max_output_tokens': 1500,
+            'input': [{'role': 'user', 'content': [{'type': 'input_text', 'text': ANALYZE_PROMPT},
+                                                    {'type': 'input_image', 'image_url': 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()}]}]}
+    body.update(cfg.get('describe_params') or {})
+    req = urllib.request.Request('https://api.openai.com/v1/responses', json.dumps(body).encode(),
+                                 {'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'})
+    res = json.loads(urllib.request.urlopen(req, timeout=120, context=ssl_ctx()).read())
+    text = ''
+    for item in res.get('output', []):
+        for part in (item.get('content') or []):
+            if part.get('type') == 'output_text':
+                text += part.get('text', '')
+    return clean_analysis(text)
+
+
+def clean_analysis(text):
+    import re
+    m = re.search(r'\{.*\}', text or '', re.S)
+    try:
+        raw = json.loads(m.group(0)) if m else {}
+    except Exception:
+        raw = {}
+    out = {'scene': str(raw.get('scene', ''))[:200], 'edges': {}}
+    for side in ('top', 'bottom', 'left', 'right'):
+        e = (raw.get('edges') or {}).get(side) or {}
+        if not isinstance(e, dict):
+            e = {}
+        out['edges'][side] = {'cut': str(e.get('cut', ''))[:160], 'person': e.get('person') is True or str(e.get('person')).lower() == 'true'}
+    return out
+
+
+def prompt_with_notes(base, note):
+    """Add what the vision model saw to the image prompt."""
+    if not note:
+        return base
+    extra = []
+    if note.get('scene'):
+        extra.append('Scene: ' + str(note['scene'])[:200] + '.')
+    for side, e in (note.get('edges') or {}).items():
+        if isinstance(e, dict) and e.get('cut'):
+            extra.append('The %s edge cuts through: %s%s.' % (side, str(e['cut'])[:160], ' (a person or animal, so do not draw any more of it)' if e.get('person') else ''))
+    return base + (' ' + ' '.join(extra) if extra else '')
+
+
 def harmonize(gen_bytes, orig, rect):
     """The AI re-renders the whole picture, so its colours drift slightly from your photo. Match the generated image to the
     original along the photo's border (mean and spread per channel) so the join is invisible."""
@@ -191,30 +298,14 @@ def harmonize(gen_bytes, orig, rect):
         return gen_bytes
 
 
-def cloud_outpaint(data, scale=1.0):
+def cloud_outpaint(data, scale=1.0, note=None):
     """Generative extension via an image API (needs ai/config.json). Returns a PNG that covers C x C of the original photo,
     with the photo centred; the app places the original photo back on top. Everything except the keys in RESERVED is read
     from config.json and sent to the API, so switching models or options never needs a code change."""
     import urllib.request, urllib.error, base64
-    
-    # Points to project_root/.env (one folder up from this script)
-    # Built-in .env loader (no pip install needed)
-    env_path = Path(__file__).resolve().parent.parent / ".env"
-    if env_path.exists():
-        for line in env_path.read_text().splitlines():
-            if line.strip() and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ[k.strip()] = v.strip().strip('"').strip("'")
-
-    # Load the variables from the .env file into your environment
-    #load_dotenv(dotenv_path=env_path)
     cfg = json.load(open(CFG))
-    # Fetch the API key securely
-    api_key = os.getenv("API_KEY") or os.getenv("api_key")
-    # 3. Put it into config dictionary so any existing config['api_key'] calls work!
-    cfg["api_key"] = api_key
-    prov, key = cfg.get('provider', 'stability'), cfg["api_key"]
-    prompt = (cfg.get('prompt') or DEFAULT_PROMPT) + (' ' + cfg['prompt_extra'] if cfg.get('prompt_extra') else '')
+    prov, key = cfg.get('provider', 'stability'), get_api_key(cfg)
+    prompt = prompt_with_notes((cfg.get('prompt') or DEFAULT_PROMPT) + (' ' + cfg['prompt_extra'] if cfg.get('prompt_extra') else ''), note)
     fields = api_fields(cfg)
     im = load_img(data)
     k = min(1.0, 1536 / max(im.size))
@@ -313,6 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cfg = json.load(open(CFG))
             info['provider'] = cfg.get('provider', 'stability')
+            info['analyze'] = bool(cfg.get('describe_model')) and info['provider'] == 'openai'
             info['model'] = cfg.get('model', 'gpt-image-1' if info['provider'] == 'openai' else 'stable-image-outpaint')
         except Exception:
             pass
@@ -326,17 +418,23 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path == '/subjects':
                     self._send(200, json.dumps({'boxes': subjects(data)}).encode(), 'application/json')
                 elif u.path == '/outpaint':
-                    scale = float(parse_qs(u.query).get('scale', ['2.4'])[0])
-                    note = ''
+                    q = parse_qs(u.query)
+                    scale = float(q.get('scale', ['2.4'])[0])
+                    try:
+                        note = json.loads(q['an'][0][:3000]) if 'an' in q else None
+                    except Exception:
+                        note = None
                     if os.path.exists(CFG):
                         try:
-                            self._send(200, cloud_outpaint(data, scale), 'image/png', {'X-Scale': str(scale), 'X-Engine': 'cloud'})
+                            self._send(200, cloud_outpaint(data, scale, note), 'image/png', {'X-Scale': str(scale), 'X-Engine': 'cloud'})
                             return
                         except Exception as e:
                             note = 'cloud failed: ' + describe(e)
                     else:
                         note = 'no ai/config.json found, so the offline model was used'
                     self._send(200, outpaint(data, scale), 'image/png', {'X-Scale': str(scale), 'X-Engine': 'lama', 'X-Note': note})
+                elif u.path == '/analyze':
+                    self._send(200, json.dumps(analyze(data)).encode(), 'application/json')
                 else:
                     self._send(404)
         except UserError as e:
